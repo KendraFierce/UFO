@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Distraction Smash</title>
+    <style>
+        /* Removes all margins so it fills the Glide embed area */
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; font-family: sans-serif; }
+        
+        /* The game will now behave like a standard 16:9 video */
+        #game-container { 
+            position: absolute; 
+            top: 50%; 
+            left: 50%; 
+            width: 1920px; 
+            height: 1080px; 
+            background: #05080c; 
+            transform-origin: center; 
+            transform: translate(-50%, -50%); 
+        }
+
+        canvas { display: block; width: 100%; height: 100%; cursor: none; }
+
+        /* UI Elements adjusted for Widescreen 1080p */
+        #ui { position: absolute; top: 40px; left: 60px; pointer-events: none; z-index: 10; }
+        #score-box { font-size: 36px; font-weight: 900; color: #00ffcc; text-shadow: 0 0 15px #00ffcc; }
+        #timer { position: absolute; top: 40px; right: 60px; font-size: 54px; font-weight: 900; color: #ff3366; text-shadow: 0 0 15px #ff3366; }
+        
+        #msg { 
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); 
+            display: none; background: rgba(5, 10, 25, 0.98); padding: 60px; 
+            border: 4px solid #00ffcc; border-radius: 40px; text-align: center; 
+            width: 500px; z-index: 100; box-shadow: 0 0 80px rgba(0, 255, 204, 0.4); 
+        }
+        
+        button { background: #00ffcc; border: none; padding: 20px 60px; font-size: 32px; cursor: pointer; border-radius: 60px; margin-top: 30px; font-weight: bold; color: #05080c; }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <div id="ui"><div id="score-box">INTEGRITY: <span id="score">50</span></div></div>
+        <div id="timer">60</div>
+        <canvas id="gameCanvas"></canvas>
+        <div id="msg">
+            <h1 id="status-text" style="color: #ff3366; font-size: 50px; margin: 0;">OVERLOAD</h1>
+            <h2 id="finalScore" style="color: #00ffcc; font-size: 80px; margin: 20px 0;">0</h2>
+            <button onclick="location.reload()">RE-SYNC</button>
+        </div>
+    </div>
+
+<script>
+const container = document.getElementById('game-container');
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const scoreEl = document.getElementById('score'), timerEl = document.getElementById('timer'), msgBox = document.getElementById('msg');
+
+// Back to Standard 16:9 1080p Resolution
+const GAME_W = 1920;
+const GAME_H = 1080;
+canvas.width = GAME_W; 
+canvas.height = GAME_H;
+
+// Dynamic scaling to fit the Glide Embed perfectly
+function scaleToFit() {
+    const scale = Math.min(window.innerWidth / GAME_W, window.innerHeight / GAME_H);
+    container.style.transform = `translate(-50%, -50%) scale(${scale})`;
+}
+window.addEventListener('resize', scaleToFit);
+scaleToFit();
+
+let score = 50, timeLeft = 60, gameActive = true, difficulty = 1;
+let bullets = [], enemies = [], stars = [], isHyperFocus = false, hitEffect = 0;
+
+for(let i=0; i<150; i++) stars.push({ x: Math.random()*GAME_W, y: Math.random()*GAME_H, s: 2 + Math.random()*4 });
+
+// UFO positioned for Widescreen
+const player = { x: GAME_W / 2, y: GAME_H - 180, w: 140, h: 90 };
+
+const enemyTypes = [
+    { label: '☄️', p: 10, penalty: 15 }, 
+    { label: '📱', p: 20, penalty: 20 }, 
+    { label: '🔔', p: 10, penalty: 10 }, 
+    { label: '💡', p: 50, special: 'hyper', penalty: 5 }
+];
+
+function getMousePos(e) {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = GAME_W / rect.width;
+    const x = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
+    return x * scaleX;
+}
+
+function move(e) {
+    if(!gameActive) return;
+    const x = getMousePos(e);
+    player.x = Math.max(100, Math.min(GAME_W - 100, x));
+}
+window.addEventListener('mousemove', move);
+window.addEventListener('touchmove', (e) => { e.preventDefault(); move(e); }, {passive: false});
+
+function spawnBullet() {
+    if (!gameActive) return;
+    bullets.push({ x: player.x - 6, y: player.y - 40, w: 12, h: 45 });
+    setTimeout(spawnBullet, isHyperFocus ? 80 : 250);
+}
+
+function spawnEnemy() {
+    if (!gameActive) return;
+    const type = Math.random() < 0.12 ? enemyTypes : enemyTypes[Math.floor(Math.random() * 3)];
+    enemies.push({ x: Math.random() * (GAME_W - 150), y: -100, speed: (6 + Math.random() * 4) * difficulty, type: type });
+    setTimeout(spawnEnemy, Math.max(180, 1000 - (60 - timeLeft) * 14));
+}
+
+function drawUFO() {
+    ctx.save();
+    ctx.translate(player.x, player.y);
+    let color = isHyperFocus ? '#ffcc00' : '#00ffcc';
+    if (hitEffect > 0) { color = '#ff3366'; hitEffect--; }
+
+    // Hull
+    ctx.fillStyle = color;
+    ctx.shadowBlur = 40; ctx.shadowColor = color;
+    ctx.beginPath(); ctx.ellipse(0, 15, 80, 30, 0, 0, Math.PI * 2); ctx.fill();
+
+    // Dome
+    ctx.fillStyle = 'rgba(200, 255, 255, 0.4)';
+    ctx.beginPath(); ctx.arc(0, -10, 40, Math.PI, 0); ctx.fill();
+
+    // Alien
+    ctx.fillStyle = '#32cd32'; 
+    ctx.beginPath(); ctx.ellipse(0, -15, 15, 22, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#000';
+    ctx.beginPath(); ctx.arc(-7, -18, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(7, -18, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+}
+
+function draw() {
+    if (!gameActive) return;
+    ctx.fillStyle = '#05080c'; ctx.fillRect(0, 0, GAME_W, GAME_H);
+
+    ctx.fillStyle = '#fff';
+    stars.forEach(s => {
+        s.y += isHyperFocus ? s.s * 7 : s.s;
+        if(s.y > GAME_H) s.y = 0;
+        ctx.fillRect(s.x, s.y, 2.5, 2.5);
+    });
+
+    bullets.forEach((b, i) => {
+        b.y -= 25; ctx.fillStyle = isHyperFocus ? '#ffcc00' : '#00ffcc';
+        ctx.fillRect(b.x, b.y, b.w, b.h);
+        if (b.y < -50) bullets.splice(i, 1);
+    });
+
+    enemies.forEach((e, i) => {
+        e.y += e.speed; ctx.font = '90px Arial';
+        ctx.fillText(e.type.label, e.x, e.y);
+
+        let dist = Math.hypot(e.x - player.x, e.y - player.y);
+        if (dist < 80) {
+            if(!isHyperFocus) { score -= e.type.penalty; hitEffect = 15; }
+            enemies.splice(i, 1);
+            if (score <= 0) { score = 0; gameActive = false; msgBox.style.display = 'block'; }
+        }
+
+        bullets.forEach((b, bi) => {
+            if (b.x < e.x + 80 && b.x + b.w > e.x && b.y < e.y && b.y + b.h > e.y - 80) {
+                if(e.type.special === 'hyper') {
+                    isHyperFocus = true;
+                    setTimeout(() => isHyperFocus = false, 5000);
+                }
+                score += e.type.p; enemies.splice(i, 1); bullets.splice(bi, 1);
+            }
+        });
+        if (e.y > GAME_H + 100) enemies.splice(i, 1);
+    });
+
+    drawUFO();
+    scoreEl.innerText = score;
+    requestAnimationFrame(draw);
+}
+
+const clock = setInterval(() => {
+    if(!gameActive) return;
+    timeLeft--; timerEl.innerText = timeLeft;
+    if (timeLeft <= 0) { 
+        gameActive = false; clearInterval(clock); 
+        document.getElementById('status-text').innerText = "STABLE";
+        document.getElementById('status-text').style.color = "#00ffcc";
+        msgBox.style.display = 'block'; 
+    }
+}, 1000);
+
+spawnBullet(); spawnEnemy(); draw();
+</script>
+</body>
+</html>
